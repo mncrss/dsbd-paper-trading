@@ -1,0 +1,77 @@
+name: paper-trading
+
+services:
+  users:
+    build: ./users
+    image: users:1.0
+    ports:
+      - "8001:8001"
+    environment:
+      DATABASE_URL: postgresql+psycopg://trading:${POSTGRES_PASSWORD}@db-users:5432/users
+    networks:
+      - default
+      - users-db
+    depends_on:
+      db-users:
+        condition: service_healthy
+    restart: on-failure
+
+  db-users:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: trading
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: users
+    volumes:
+      - users-data:/var/lib/postgresql/data
+    networks:
+      - users-db
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "trading"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+market-data:
+    build: ./market-data
+    container_name: market-data-service
+    ports:
+      - "8002:8002"
+    environment:
+      DATABASE_URL: postgresql+psycopg://trading:${POSTGRES_PASSWORD}@db-market-data:5432/market_data
+      USERS_SERVICE_URL: http://users:8001
+    networks:
+      - default
+      - market-db
+    depends_on:
+      users:
+        condition: service_started
+      db-market-data:
+        condition: service_healthy
+    restart: on-failure
+
+db-market-data:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: trading
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: market_data
+    volumes:
+      - market-data:/var/lib/postgresql/data
+    networks:
+      - market-db
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "trading"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+networks:
+  users-db:
+  market-db:
+
+volumes:
+  users-data:
+  market-data:
