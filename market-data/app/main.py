@@ -1,5 +1,6 @@
 import logging
-import os
+import threading
+import time
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 import httpx
@@ -7,21 +8,23 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 import yfinance as yf
 
-from app.db import Base, engine, get_db
+from app.config import (
+    PAUSE,
+    UPDATE_INTERVAL_MINUTES,
+    USERS_ATTEMPTS,
+    USERS_SERVICE_URL,
+    USERS_TIMEOUT,
+)
+from app.db import Base, engine, get_session, SessionLocal
 from app.models import DailyPrice, WatchlistItem
 from app.schemas import PriceOut, WatchlistIn, WatchlistOut
-
-USERS_SERVICE_URL = os.getenv("USERS_SERVICE_URL", "http://users:8001")
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("market-data")
 
 Base.metadata.create_all(engine)
 
-app = FastAPI(title="market-data")
-
-
-def fetch_and_save_prices(ticker: str, session: Session)
+def fetch_and_save_prices(ticker: str, session: Session):
     ticker = ticker.upper().strip()
     df = yf.Ticker(ticker).history(period="1mo")
 
@@ -59,22 +62,45 @@ def fetch_and_save_prices(ticker: str, session: Session)
     session.commit()
     return saved_count
 
+def periodic_price_updater():
+    while True:
+        time.sleep(UPDATE_INTERVAL_MINUTES * 60)
+        logger.info("Avvio aggiornamento periodico dei prezzi delle watchlist...")
+        with SessionLocal() as session:
+            tickers = session.scalars(select(WatchlistItem.ticker).distinct()).all()
+            for ticker in tickers:
+                try:
+                    fetch_and_save_prices(ticker, session)
+                except Exception as exc:
+                    logger.error("Errore aggiornamento automatico per %s: %s", ticker, exc)
+
+
+threading.Thread(target=periodic_price_updater, daemon=True).start()
+
+app = FastAPI(title="market-data")
 
 def verify_user_exists(email: str):
-    try:
-        response = httpx.get(f"{USERS_SERVICE_URL}/users/{email}", timeout=5.0)
-    except httpx.RequestError as exc:
-        logger.error("Errore connessione a users: %s", exc)
-        raise HTTPException(status_code=503, detail="Servizio users non raggiungibile")
+    for attempt in range(USERS_ATTEMPTS):
+        try:
+            response = httpx.get(f"{USERS_SERVICE_URL}/users/{email}", timeout=USERS_TIMEOUT)
+            if response.status_code == 404:
+                raise HTTPException(status_code=404, detail="Utente non trovato")
+            if response.status_code == 200:
+                return
+            raise HTTPException(status_code=502, detail="Errore dal servizio users")
+        except httpx.RequestError as exc:
+            logger.warning("Tentativo %s/%s fallito verso users: %s",
+                    attempt + 1,
+                    USERS_ATTEMPTS,
+                    exc,
+            )
+            if attempt < USERS_ATTEMPTS - 1:
+                time.sleep(PAUSE)
 
-    if response.status_code == 404:
-        raise HTTPException(status_code=404, detail="Utente non trovato")
-    if response.status_code != 200:
-        raise HTTPException(status_code=502, detail="Errore dal servizio users")
-
+    raise HTTPException(status_code=503, detail="Servizio users non raggiungibile")
 
 @app.post("/watchlist", response_model=WatchlistOut, status_code=201)
-def add_to_watchlist(data: WatchlistIn, session: Session = Depends(get_db)):
+def add_to_watchlist(data: WatchlistIn, session: Session = Depends(get_session)):
     ticker = data.ticker.upper().strip()
     verify_user_exists(data.user_email)
 
@@ -99,7 +125,7 @@ def add_to_watchlist(data: WatchlistIn, session: Session = Depends(get_db)):
 
 
 @app.get("/watchlist/{email}", response_model=list[WatchlistOut])
-def get_watchlist(email: str, session: Session = Depends(get_db)):
+def get_watchlist(email: str, session: Session = Depends(get_session)):
     verify_user_exists(email)
     items = session.scalars(
         select(WatchlistItem).where(WatchlistItem.user_email == email)
@@ -108,7 +134,7 @@ def get_watchlist(email: str, session: Session = Depends(get_db)):
 
 
 @app.delete("/watchlist/{email}/{ticker}", status_code=204)
-def remove_from_watchlist(email: str, ticker: str, session: Session = Depends(get_db)):
+def remove_from_watchlist(email: str, ticker: str, session: Session = Depends(get_session)):
     ticker = ticker.upper().strip()
     item = session.scalar(
         select(WatchlistItem).where(
@@ -126,7 +152,7 @@ def remove_from_watchlist(email: str, ticker: str, session: Session = Depends(ge
 
 
 @app.post("/prices/{ticker}/refresh")
-def refresh_prices(ticker: str, session: Session = Depends(get_db)):
+def refresh_prices(ticker: str, session: Session = Depends(get_session)):
     ticker = ticker.upper().strip()
     saved = fetch_and_save_prices(ticker, session)
     if saved == 0:
@@ -138,7 +164,7 @@ def refresh_prices(ticker: str, session: Session = Depends(get_db)):
 def get_price_stats(
     ticker: str,
     days: int = Query(default=5, ge=1, le=30),
-    session: Session = Depends(get_db),
+    session: Session = Depends(get_session),
 ):
     ticker = ticker.upper().strip()
     prices = session.scalars(

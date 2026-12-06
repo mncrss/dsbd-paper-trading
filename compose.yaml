@@ -27,23 +27,23 @@ services:
     networks:
       - users-db
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "trading"]
-      interval: 5s
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "trading", "-d", "users"]
       timeout: 3s
       retries: 5
       start_period: 10s
 
-market-data:
+  market-data:
     build: ./market-data
-    container_name: market-data-service
+    image: market-data:1.0
     ports:
       - "8002:8002"
     environment:
       DATABASE_URL: postgresql+psycopg://trading:${POSTGRES_PASSWORD}@db-market-data:5432/market_data
       USERS_SERVICE_URL: http://users:8001
+      UPDATE_INTERVAL_MINUTES: 60
     networks:
       - default
-      - market-db
+      - market-data-db
     depends_on:
       users:
         condition: service_started
@@ -51,18 +51,18 @@ market-data:
         condition: service_healthy
     restart: on-failure
 
-db-market-data:
+  db-market-data:
     image: postgres:17
     environment:
       POSTGRES_USER: trading
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
       POSTGRES_DB: market_data
     volumes:
-      - market-data:/var/lib/postgresql/data
+      - market-data-data:/var/lib/postgresql/data
     networks:
-      - market-db
+      - market-data-db
     healthcheck:
-      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "trading"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "trading", "-d", "market_data"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -70,8 +70,8 @@ db-market-data:
 
 networks:
   users-db:
-  market-db:
+  market-data-db:
 
 volumes:
   users-data:
-  market-data:
+  market-data-data:
