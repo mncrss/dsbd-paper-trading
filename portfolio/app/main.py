@@ -1,0 +1,56 @@
+import logging
+
+from fastapi import Depends, FastAPI, HTTPException
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import INITIAL_CASH, USERS_SERVICE_URL, USERS_TIMEOUT
+from app.db import Base, engine, get_session
+from app.grpc_server import start_grpc_server
+from app.models import Portfolio, Position
+from app.schemas import PortfolioCreate, PortfolioOut
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("portfolio")
+
+Base.metadata.create_all(engine)
+
+start_grpc_server()
+
+app = FastAPI(title="portfolio")
+
+
+def verify_user_exists(email: str):
+    try:
+        response = httpx.get(f"{USERS_SERVICE_URL}/users/{email}", timeout=USERS_TIMEOUT)
+        if response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Utente non trovato")
+        if response.status_code != 200:
+            raise HTTPException(status_code=502, detail="Errore dal servizio users")
+    except httpx.RequestError:
+        raise HTTPException(status_code=503, detail="Servizio users non raggiungibile")
+
+
+@app.post("/portfolios", response_model=PortfolioOut, status_code=201)
+def create_portfolio(data: PortfolioCreate, session: Session = Depends(get_session)):
+    verify_user_exists(data.user_email)
+
+    existing = session.get(Portfolio, data.user_email)
+    if existing is not None:
+        raise HTTPException(status_code=400, detail="Portafoglio già esistente")
+
+    portfolio = Portfolio(user_email=data.user_email, cash=INITIAL_CASH)
+    session.add(portfolio)
+    session.commit()
+    return PortfolioOut(user_email=portfolio.user_email, cash=portfolio.cash, positions=[])
+
+
+@app.get("/portfolios/{email}", response_model=PortfolioOut)
+def get_portfolio(email: str, session: Session = Depends(get_session)):
+    portfolio = session.get(Portfolio, email)
+    if portfolio is None:
+        raise HTTPException(status_code=404, detail="Portafoglio non trovato")
+
+    positions = session.scalars(select(Position).where(Position.user_email == email)).all()
+    return PortfolioOut(user_email=portfolio.user_email, cash=portfolio.cash, positions=positions)
