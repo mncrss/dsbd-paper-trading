@@ -3,13 +3,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 
-
 class Portfolio(Base):
     __tablename__ = "portfolios"
 
     user_email: Mapped[str] = mapped_column(String, primary_key=True)
     cash: Mapped[float] = mapped_column(Float, nullable=False)
-
 
 class Position(Base):
     __tablename__ = "positions"
@@ -19,6 +17,7 @@ class Position(Base):
     ticker: Mapped[str] = mapped_column(String, index=True, nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
 
+    __table_args__ = (UniqueConstraint("user_email", "ticker"))
 
 class AppliedOrder(Base):
     __tablename__ = "applied_orders"

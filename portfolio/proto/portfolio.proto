@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package portfolio;
+
+service PortfolioService {
+  rpc ApplyOrder (OrderRequest) returns (OrderResponse);
+}
+
+message OrderRequest {
+  string order_id = 1;
+  string user_email = 2;
+  string ticker = 3;
+  string side = 4;
+  int32 quantity = 5;
+  double price = 6;
+}
+
+message OrderResponse {
+  bool executed = 1;
+  string reason = 2;
+  double new_cash = 3;
+}

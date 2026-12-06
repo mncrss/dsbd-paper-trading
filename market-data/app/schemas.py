@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field
 
 
 class WatchlistIn(BaseModel):
@@ -7,8 +7,6 @@ class WatchlistIn(BaseModel):
 
 
 class WatchlistOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
     user_email: EmailStr
     ticker: str
 
