@@ -67,11 +67,49 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+  
+  portfolio:
+    build: ./portfolio
+    image: portfolio:1.0
+    ports:
+      - "8003:8003"
+      - "50051:50051"
+    environment:
+      DATABASE_URL: postgresql+psycopg://trading:${POSTGRES_PASSWORD}@db-portfolio:5432/portfolio
+      USERS_SERVICE_URL: http://users:8001
+      INITIAL_CASH: 10000.0
+      GRPC_PORT: 50051
+    networks:
+      - default
+      - portfolio-db
+    depends_on:
+      db-portfolio:
+        condition: service_healthy
+    restart: on-failure
+
+  db-portfolio:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: trading
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: portfolio
+    volumes:
+      - portfolio-data:/var/lib/postgresql/data
+    networks:
+      - portfolio-db
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "trading", "-d", "portfolio"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
 
 networks:
   users-db:
   market-data-db:
+  portfolio-db:
 
 volumes:
   users-data:
   market-data-data:
+  portfolio-data:
