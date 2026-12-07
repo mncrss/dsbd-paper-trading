@@ -113,3 +113,65 @@ volumes:
   users-data:
   market-data-data:
   portfolio-data:
+
+
+
+
+
+
+
+
+
+
+  orders:
+    build: ./orders
+    image: orders:1.0
+    ports:
+      - "8004:8004"
+    environment:
+      DATABASE_URL: postgresql+psycopg://trading:${POSTGRES_PASSWORD}@db-orders:5432/orders
+      USERS_SERVICE_URL: http://users:8001
+      MARKET_DATA_SERVICE_URL: http://market-data:8002
+      PORTFOLIO_GRPC_TARGET: portfolio:50051
+    networks:
+      - default
+      - orders-db
+    depends_on:
+      users:
+        condition: service_started
+      market-data:
+        condition: service_started
+      portfolio:
+        condition: service_started
+      db-orders:
+        condition: service_healthy
+    restart: on-failure
+
+  db-orders:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: trading
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: orders
+    volumes:
+      - orders-data:/var/lib/postgresql/data
+    networks:
+      - orders-db
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "trading", "-d", "orders"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+networks:
+  users-db:
+  market-data-db:
+  portfolio-db:
+  orders-db:
+
+volumes:
+  users-data:
+  market-data-data:
+  portfolio-data:
+  orders-data:
