@@ -103,26 +103,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
-
-networks:
-  users-db:
-  market-data-db:
-  portfolio-db:
-
-volumes:
-  users-data:
-  market-data-data:
-  portfolio-data:
-
-
-
-
-
-
-
-
-
-
+      
   orders:
     build: ./orders
     image: orders:1.0
