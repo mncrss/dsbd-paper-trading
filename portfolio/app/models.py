@@ -17,7 +17,7 @@ class Position(Base):
     ticker: Mapped[str] = mapped_column(String, index=True, nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
 
-    __table_args__ = (UniqueConstraint("user_email", "ticker"))
+    __table_args__ = (UniqueConstraint("user_email", "ticker"),)
 
 class AppliedOrder(Base):
     __tablename__ = "applied_orders"

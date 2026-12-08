@@ -3,13 +3,11 @@ from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field
 
-
 class OrderIn(BaseModel):
     user_email: EmailStr
     ticker: str
     side: Literal["BUY", "SELL"]
     quantity: int = Field(gt=0)
-
 
 class OrderOut(BaseModel):
     id: int
@@ -18,6 +16,7 @@ class OrderOut(BaseModel):
     side: str
     quantity: int
     price: float
+    price_date: str
     status: str
     reason: str
     created_at: datetime

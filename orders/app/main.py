@@ -1,4 +1,5 @@
 import logging
+import time
 
 from fastapi import Depends, FastAPI, HTTPException
 import grpc
@@ -21,8 +22,7 @@ logger = logging.getLogger("orders")
 
 Base.metadata.create_all(engine)
 
-app = FastAPI
-
+app = FastAPI(title="orders")
 
 def verify_user_exists(email):
     response = httpx.get(f"{USERS_SERVICE_URL}/users/{email}", timeout=5.0)
@@ -38,28 +38,36 @@ def get_current_price(ticker):
         raise HTTPException(status_code=404, detail="Ticker non trovato su market-data")
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail="Errore servizio market-data")
-    return float(response.json()["last_close"])
+    data = response.json()
+    return float(data["last_close"]), str(data["last_date"])
 
 
-def apply_order_grpc(order_id, user_email, ticker, side, quantity, price):
-    with grpc.insecure_channel(PORTFOLIO_GRPC_TARGET) as channel:
-        stub = portfolio_pb2_grpc.PortfolioServiceStub(channel)
-        request = portfolio_pb2.OrderRequest(
-            order_id=order_id,
-            user_email=user_email,
-            ticker=ticker,
-            side=side,
-            quantity=quantity,
-            price=price,
-        )
-        return stub.ApplyOrder(request, timeout=5.0)
-
+def apply_order_grpc(order_id: str, user_email: str, ticker: str, side: str, quantity: int, price: float):
+    for attempt in range(3):
+        try:
+            with grpc.insecure_channel(PORTFOLIO_GRPC_TARGET) as channel:
+                stub = portfolio_pb2_grpc.PortfolioServiceStub(channel)
+                request = portfolio_pb2.OrderRequest(
+                    order_id=order_id,
+                    user_email=user_email,
+                    ticker=ticker,
+                    side=side,
+                    quantity=quantity,
+                    price=price,
+                )
+                return stub.ApplyOrder(request, timeout=5.0)
+        except grpc.RpcError as exc:
+            logger.warning("Tentativo gRPC %s/3 fallito verso portfolio: %s", attempt + 1, exc)
+            if attempt < 2:
+                time.sleep(0.5)
+            else:
+                raise
 
 @app.post("/orders", response_model=OrderOut, status_code=201)
 def create_order(data: OrderIn, session: Session = Depends(get_session)):
     ticker = data.ticker.upper().strip()
     verify_user_exists(data.user_email)
-    price = get_current_price(ticker)
+    price, price_date = get_current_price(ticker)
 
     order = Order(
         user_email=data.user_email,
@@ -67,6 +75,7 @@ def create_order(data: OrderIn, session: Session = Depends(get_session)):
         side=data.side,
         quantity=data.quantity,
         price=price,
+        price_date=price_date,
         status="PENDING",
     )
     session.add(order)
@@ -90,15 +99,10 @@ def create_order(data: OrderIn, session: Session = Depends(get_session)):
     session.commit()
     return order
 
-
 @app.get("/orders/{email}", response_model=list[OrderOut])
 def get_user_orders(email: str, session: Session = Depends(get_session)):
     verify_user_exists(email)
-    return session.scalars(
-        select(Order)
-        .where(Order.user_email == email)
-        .order_by(desc(Order.id))
-    ).all()
+    return session.scalars(select(Order).where(Order.user_email == email).order_by(desc(Order.id))).all()
 
 
 @app.get("/orders/detail/{order_id}", response_model=OrderOut)
