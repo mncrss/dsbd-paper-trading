@@ -21,7 +21,7 @@ Applicazione a microservizi che simula una piattaforma per la compravendita di t
 
 ## Principali Endpoint API
 
-###Servizio -> Endpoint -> Descrizione 
+### Servizio -> Endpoint -> Descrizione 
 - **users** (`:8001`) -> `POST /users` -> registra un utente
 - **users** (`:8001`) -> `GET /users/{email}` -> verifica l'esistenza di un utente e lo restituisce
 - **users** (`:8001`) -> `DELETE /users/{email}` -> elimina un utente
