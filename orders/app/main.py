@@ -1,35 +1,49 @@
-import json
 import logging
+import time
+import json
 import threading
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Response
 import httpx
-from kafka import KafkaConsumer, KafkaProducer
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from kafka import KafkaConsumer, KafkaProducer
 
+from app.circuit_breaker import CircuitBreaker, CircuitBreakerOpenException
 from app.config import (
-    KAFKA_BOOTSTRAP_SERVERS,
     MARKET_DATA_SERVICE_URL,
+    USERS_SERVICE_URL,
+    CB_FAILURE_THRESHOLD,
+    CB_RECOVERY_TIMEOUT,
+    KAFKA_BOOTSTRAP_SERVERS,
     ORDERS_CONSUMER_GROUP,
     ORDERS_TOPIC,
     RESULTS_TOPIC,
-    USERS_SERVICE_URL,
 )
-from app.db import Base, SessionLocal, engine, get_session
+from app.db import Base, engine, get_session, SessionLocal
 from app.models import Order, OutboxEvent
 from app.schemas import OrderIn, OrderOut
+from app.metrics import ORDER_LATENCY_SECONDS, ORDERS_BY_STATUS
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("orders")
 
 Base.metadata.create_all(engine)
 
+market_data_cb = CircuitBreaker(
+    service="orders",
+    target="market-data",
+    failure_threshold=CB_FAILURE_THRESHOLD,
+    recovery_timeout=CB_RECOVERY_TIMEOUT,
+)
+
 stop_event = threading.Event()
 
-
 def outbox_publisher_worker():
+    """Legge gli eventi non pubblicati da outbox_events e li invia su Kafka."""
     producer = None
     while not stop_event.is_set():
         if producer is None:
@@ -114,6 +128,14 @@ def results_consumer_worker():
                         order.status = status
                         order.reason = reason
                         session.commit()
+
+                        ORDERS_BY_STATUS.labels(status=status).inc()
+                        if order.created_at:
+                            created = order.created_at
+                            if created.tzinfo is None:
+                                created = created.replace(tzinfo=timezone.utc)
+                            elapsed = (datetime.now(timezone.utc) - created).total_seconds()
+                            ORDER_LATENCY_SECONDS.observe(max(0.0, elapsed))
                         logger.info("Ordine %s aggiornato a %s", order_id, status)
 
                 consumer.commit()
@@ -142,11 +164,31 @@ async def lifespan(app: FastAPI):
     t_outbox.join(timeout=5)
     t_consumer.join(timeout=5)
 
-
 app = FastAPI(title="orders", lifespan=lifespan)
 
+def _fetch_price_with_retry(ticker: str):
+    last_exc = None
+    for attempt in range(2):
+        try:
+            response = httpx.get(f"{MARKET_DATA_SERVICE_URL}/prices/{ticker}", timeout=5.0)
+            if response.status_code == 404:
+                return None
+            if response.status_code >= 500:
+                last_exc = RuntimeError("Errore interno servizio market-data")
+            elif response.status_code != 200:
+                raise HTTPException(status_code=502, detail="Errore servizio market-data")
+            else:
+                data = response.json()
+                return float(data["last_close"]), str(data["last_date"])
+        except httpx.RequestError as exc:
+            last_exc = exc
 
-def verify_user_exists(email: str):
+        if attempt == 0:
+            time.sleep(0.3)
+
+    raise last_exc
+
+def verify_user_exists(email):
     try:
         response = httpx.get(f"{USERS_SERVICE_URL}/users/{email}", timeout=5.0)
     except httpx.RequestError as exc:
@@ -156,21 +198,31 @@ def verify_user_exists(email: str):
     if response.status_code != 200:
         raise HTTPException(status_code=502, detail="Errore servizio users")
 
+def get_current_price(ticker):
+    try:
+        result = market_data_cb.call(_fetch_price_with_retry, ticker)
+    except CircuitBreakerOpenException:
+        raise HTTPException(
+            status_code=503,
+            detail="Servizio market-data temporaneamente non disponibile (circuit breaker aperto)",
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"market-data non raggiungibile: {exc}")
 
-def get_current_price(ticker: str):
-    response = httpx.get(f"{MARKET_DATA_SERVICE_URL}/prices/{ticker}", timeout=10.0)
-    if response.status_code == 404:
+    if result is None:
         raise HTTPException(status_code=404, detail="Ticker non trovato su market-data")
-    if response.status_code != 200:
-        raise HTTPException(status_code=502, detail="Errore servizio market-data")
-    data = response.json()
-    return float(data["last_close"]), str(data["last_date"])
-
+    return result
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
+
+@app.get("/metrics")
+def metrics():
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 @app.post("/orders", response_model=OrderOut, status_code=202)
 def create_order(data: OrderIn, session: Session = Depends(get_session)):
@@ -206,8 +258,9 @@ def create_order(data: OrderIn, session: Session = Depends(get_session)):
     )
     session.add(outbox)
     session.commit()
-    return order
 
+    ORDERS_BY_STATUS.labels(status="PENDING").inc()
+    return order
 
 @app.get("/orders/{email}", response_model=list[OrderOut])
 def get_user_orders(email: str, session: Session = Depends(get_session)):
