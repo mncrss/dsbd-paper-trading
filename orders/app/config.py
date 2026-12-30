@@ -6,4 +6,8 @@ DATABASE_URL = os.environ.get(
 )
 USERS_SERVICE_URL = os.environ.get("USERS_SERVICE_URL", "http://users:8001")
 MARKET_DATA_SERVICE_URL = os.environ.get("MARKET_DATA_SERVICE_URL", "http://market-data:8002")
-PORTFOLIO_GRPC_TARGET = os.environ.get("PORTFOLIO_GRPC_TARGET", "portfolio:50051")
+
+KAFKA_BOOTSTRAP_SERVERS = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
+ORDERS_TOPIC = os.environ.get("ORDERS_TOPIC", "orders.created")
+RESULTS_TOPIC = os.environ.get("RESULTS_TOPIC", "orders.results")
+ORDERS_CONSUMER_GROUP = os.environ.get("ORDERS_CONSUMER_GROUP", "orders-results-group")

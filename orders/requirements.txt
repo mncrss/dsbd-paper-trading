@@ -6,3 +6,5 @@ httpx
 psycopg[binary]
 grpcio
 protobuf
+kafka-python-ng
+prometheus-client
