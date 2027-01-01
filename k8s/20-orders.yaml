@@ -1,0 +1,82 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders
+  namespace: paper-trading
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: orders
+  template:
+    metadata:
+      labels:
+        app: orders
+    spec:
+      containers:
+        - name: orders
+          image: paper-trading-orders:1.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: paper-trading-secrets
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: paper-trading-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@db-orders:5432/orders
+            - name: USERS_SERVICE_URL
+              value: http://users:8001
+            - name: MARKET_DATA_SERVICE_URL
+              value: http://market-data:8002
+            - name: KAFKA_BOOTSTRAP_SERVERS
+              value: kafka:9092
+            - name: ORDERS_TOPIC
+              value: orders.created
+            - name: RESULTS_TOPIC
+              value: orders.results
+            - name: ORDERS_CONSUMER_GROUP
+              value: orders-results-group
+            - name: CB_FAILURE_THRESHOLD
+              value: "3"
+            - name: CB_RECOVERY_TIMEOUT
+              value: "30"
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders
+  namespace: paper-trading
+spec:
+  type: NodePort
+  selector:
+    app: orders
+  ports:
+    - port: 8000
+      targetPort: 8000
+      nodePort: 30080
